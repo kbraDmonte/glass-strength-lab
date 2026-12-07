@@ -38,12 +38,14 @@ pub fn display(c: &Cell) -> String {
 }
 
 /// Number from a cell: numbers as they are, text with a decimal comma or point.
+/// Text such as "nan" or "inf" is not a number (it would crash the sorting).
 pub fn to_number(c: &Cell) -> Option<f64> {
     match c {
         Cell::Number(v) => Some(*v),
         Cell::Text(s) => s.trim().replace(',', ".").parse::<f64>().ok(),
         _ => None,
     }
+    .filter(|v| v.is_finite())
 }
 
 /// Python-style "g" format (6 significant digits, no trailing zeros).

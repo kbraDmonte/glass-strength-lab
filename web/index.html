@@ -100,7 +100,7 @@
      below it and scrolls on its own; overscroll-behavior keeps its wheel
      scrolling from moving the page. */
   aside{position:sticky;top:calc(var(--kopf, 76px) + 16px);max-height:calc(100vh - var(--kopf, 76px) - 32px);
-        overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+        overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:8px}
 
   /* --- Series list --- */
   .serie{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;
@@ -210,6 +210,7 @@
   .datei .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .datei .n{font-variant-numeric:tabular-nums;color:var(--text-2);font-size:12px}
   .status{font-size:12px;color:var(--text-3);min-height:18px}
+  .panel .status{margin:10px 10px 0;line-height:1.5}
   /* --- Series tools: many series, duplicates, split, bulk actions --- */
   .serie .doppelt{color:var(--achtung);font-weight:700}
   .serien-warnung{font-size:12px;color:var(--achtung);margin:0 0 6px;white-space:pre-line}
@@ -764,7 +765,7 @@ const TEXTS = {
     ansicht_speichern: "Aktuelle Ansicht speichern …", loeschen: "Löschen",
     ansicht_name: "Name der Ansicht:", ansicht_loeschen_frage: "Ansicht „{name}“ löschen?",
     ansicht_export: "Als Datei speichern …", ansicht_import: "Aus Datei laden …",
-    ansichten_hinweis: "Die Liste liegt in „Viewer_Ansichten.json“ neben dem Viewer. „Als Datei speichern“ sichert die aktuelle Ansicht (Serien, Filter, Einstellungen) als eigene .json-Datei – zum Weitermachen oder Weitergeben. Die Excel-Daten selbst sind nicht enthalten.",
+    ansichten_hinweis: "Die Liste liegt nur in diesem Browser (geht beim Löschen der Websitedaten verloren). „Als Datei speichern“ sichert die aktuelle Ansicht (Serien, Filter, Einstellungen) als eigene .json-Datei – zum Weitermachen oder Weitergeben. Die Excel-Daten selbst sind nicht enthalten.",
     ansicht_datei_geladen: "Ansicht aus „{datei}“ geladen.",
     ansicht_datei_fehlt: "Diese Ansicht wurde mit {dateien} erstellt – gerade nicht geladen. Unter „Daten“ hinzufügen, damit alle Serien stimmen.",
     ansicht_datei_ungueltig: "„{datei}“ ist keine gespeicherte Ansicht von Glass Strength Lab.",
@@ -1010,7 +1011,7 @@ const TEXTS = {
     ansicht_speichern: "Save current view …", loeschen: "Delete",
     ansicht_name: "Name of the view:", ansicht_loeschen_frage: "Delete view “{name}”?",
     ansicht_export: "Save to file …", ansicht_import: "Load from file …",
-    ansichten_hinweis: "The list is stored in “Viewer_Ansichten.json” next to the viewer. “Save to file” stores the current view (series, filters, settings) as a separate .json file – to resume later or pass on. The Excel data itself is not included.",
+    ansichten_hinweis: "The list is kept only in this browser (lost when the site data is cleared). “Save to file” stores the current view (series, filters, settings) as a separate .json file – to resume later or pass on. The Excel data itself is not included.",
     ansicht_datei_geladen: "View loaded from “{datei}”.",
     ansicht_datei_fehlt: "This view was created with {dateien} – not loaded right now. Add it under “Data” so that all series are correct.",
     ansicht_datei_ungueltig: "“{datei}” is not a saved view of Glass Strength Lab.",
@@ -1376,8 +1377,7 @@ function bindControls() {
     const empty = Z.serien.filter(s => !s.sichtbar);
     if (!empty.length) return;
     if (empty.length === Z.serien.length) return showInfo(t("mw_leer_alle"), true);
-    Z.serien = Z.serien.filter(s => !empty.includes(s));
-    Z.aktiv = Math.max(0, Math.min(Z.aktiv, Z.serien.length - 1));
+    setSeries(Z.serien.filter(s => !empty.includes(s)));
     drawAll();
     showInfo(t("mw_leer_ok", {k: empty.length}));
   });
@@ -1484,16 +1484,27 @@ function moveSeries(from, to) {
   if (from < 0 || from >= n) return;
   const target = to > from ? to - 1 : to;
   if (target === from) return;
-  const order = [...Z.serien.keys()];
-  order.splice(target, 0, ...order.splice(from, 1));
-  const newIndex = new Map(order.map((old, neu) => [old, neu]));
-  const remap = v => (v === undefined || v === null || v === "" || !newIndex.has(+v)) ? v
-    : (typeof v === "number" ? newIndex.get(v) : String(newIndex.get(+v)));
-  Z.serien = order.map(old => Z.serien[old]);
+  const next = Z.serien.slice();
+  next.splice(target, 0, ...next.splice(from, 1));
+  setSeries(next);
+  drawAll();
+}
+
+// Replace the series list. Every place that remembers a series by its index
+// follows that series to its new index; if it was removed, the active series
+// stays at the same place and the cards fall back to the first series.
+function setSeries(next) {
+  const old = Z.serien;
+  const remap = v => {
+    if (v === undefined || v === null || v === "" || !old[+v]) return v;
+    const i = next.indexOf(old[+v]);
+    return typeof v === "number" ? (i < 0 ? Math.max(0, Math.min(v, next.length - 1)) : i)
+      : (i < 0 ? undefined : String(i));
+  };
+  Z.serien = next;
   Z.aktiv = remap(Z.aktiv);
   for (const [obj, keys] of [[Z.kombi, ["a", "b"]], [Z.pg, ["a", "b"]], [Z.valid, ["serie"]], [Z.gv, ["serie"]]])
     if (obj) for (const k of keys) obj[k] = remap(obj[k]);
-  drawAll();
 }
 
 // Grip (six dots) at the left of a series row. Dragging it moves the row
@@ -1580,11 +1591,10 @@ function drawSeriesList() {
         onclick: ev => { ev.stopPropagation();
           const copy = newSeries(s.name + t("kopie"), JSON.parse(JSON.stringify(s.filter)));
           copy.autoname = !!s.autoname;
-          Z.serien.splice(i + 1, 0, copy);
+          setSeries(Z.serien.toSpliced(i + 1, 0, copy));
           Z.aktiv = i + 1; drawAll(); }}, "⧉"),
       el("button", {class: "ikon weg", title: t("entfernen"),
-        onclick: ev => { ev.stopPropagation(); Z.serien.splice(i, 1);
-          Z.aktiv = Math.max(0, Math.min(Z.aktiv, Z.serien.length - 1)); drawAll(); }}, "✕"),
+        onclick: ev => { ev.stopPropagation(); setSeries(Z.serien.toSpliced(i, 1)); drawAll(); }}, "✕"),
     );
     list.append(row);
   });
@@ -1723,9 +1733,9 @@ function createSeriesByColumns() {
   });
   if (update) {
     const at = Z.serien.findIndex(x => x.teilung);
-    Z.serien = Z.serien.filter(x => !x.teilung);
-    Z.serien.splice(Math.min(at, Z.serien.length), 0, ...fresh);
-  } else if (s) Z.serien.splice(Z.aktiv, 1, ...fresh);
+    const rest = Z.serien.filter(x => !x.teilung);
+    setSeries(rest.toSpliced(Math.min(at, rest.length), 0, ...fresh));
+  } else if (s) setSeries(Z.serien.toSpliced(Z.aktiv, 1, ...fresh));
   else Z.serien.push(...fresh);
   Z.namensspalten = cols; Z.teilen_auswahl = null; Z.teilen_basis = JSON.parse(JSON.stringify(base));
   Z.aktiv = Math.max(0, Math.min(Z.aktiv, Z.serien.length - 1));
@@ -1795,8 +1805,7 @@ function bulkAction(kind) {
   delete Z.global[column];
   if (kind === "weg" && pure.length) {
     const drop = new Set(pure);
-    Z.serien = Z.serien.filter(s => !drop.has(s));
-    Z.aktiv = Math.max(0, Math.min(Z.aktiv, Z.serien.length - 1));
+    setSeries(Z.serien.filter(s => !drop.has(s)));
   }
   if (kind === "nur") {
     for (const s of without) s.sichtbar = false;
@@ -2739,6 +2748,7 @@ const PLOT_CONFIG = {responsive: true, displaylogo: false,
 function drawDiagrams() {
   const box = $("diagramme");
   box.querySelectorAll(".plot").forEach(p => window.Plotly && Plotly.purge(p));
+  box.before($("status"));                     // out of the old first panel before it is cleared
   box.innerHTML = "";
   if (!window.Plotly) {
     box.append(el("div", {class: "leer-hinweis"}, t("plotly_fehlt")));
@@ -2764,6 +2774,7 @@ function drawDiagrams() {
     data.push(...lineLegend(p.art, p.serien));
     Plotly.newPlot(div, data, layout(p.art, p.titel, p.serien), PLOT_CONFIG);
   }
+  box.querySelector(".panel").append($("status"));   // settings line at the bottom of the first card
 }
 
 // ---------------------------------------------------------------------------
@@ -2883,7 +2894,6 @@ function tableSvg(model, fileName) {
   const colX = [M]; w.forEach((x, j) => colX.push(colX[j] + x + 2 * PAD));
   const headH = head.map(r => r.some(c => c.unit) ? ROW + Math.round(FU * 1.35) : ROW);
   const W = Math.ceil(colX[ncol] + M), H = Math.ceil(M + 6 + headH.reduce((a, b) => a + b, 0) + 6 + body.length * ROW + 6 + M);
-  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const f = x => +x.toFixed(2);
   const parts = [];
   const rule = (y, lw) => parts.push(`<line x1="${M}" y1="${f(y)}" x2="${W - M}" y2="${f(y)}" stroke="#000" stroke-width="${lw}"/>`);
@@ -2892,7 +2902,7 @@ function tableSvg(model, fileName) {
     const x0 = colX[j] + PAD, x1 = colX[j + span] - PAD, tw = widthOf(text, size, bold);
     let x = align === "l" ? x0 : align === "c" ? (x0 + x1 - tw) / 2 : x1 - tw;
     const spans = runs(text).map(r => {
-      const s = `<tspan x="${f(x)}" y="${f(r.sub ? y + size * 0.22 : y)}"${r.sub ? ` font-size="${f(size * 0.72)}"` : ""}>${esc(r.t)}</tspan>`;
+      const s = `<tspan x="${f(x)}" y="${f(r.sub ? y + size * 0.22 : y)}"${r.sub ? ` font-size="${f(size * 0.72)}"` : ""}>${html(r.t)}</tspan>`;
       x += runWidth(r, size, bold);
       return s;
     }).join("");

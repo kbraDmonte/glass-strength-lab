@@ -14,6 +14,15 @@ fn viewer() -> Viewer {
 }
 
 #[test]
+fn nan_and_inf_text_are_not_numbers() {
+    use viewer_core::{text::to_number, Cell};
+    for s in ["nan", "NaN", "inf", "-Infinity"] {
+        assert_eq!(to_number(&Cell::Text(s.into())), None, "{s}");
+    }
+    assert_eq!(to_number(&Cell::Text(" 12,5 ".into())), Some(12.5));
+}
+
+#[test]
 fn table_has_all_columns_and_the_series_rows() {
     let v = viewer();
     let d = v.data();
